@@ -100,10 +100,15 @@ class ConfigManager(object):
 
 class BandwidthMonitor(object):
     '''Extracts the bandwidth usage from the system stats.'''
-    devre = re.compile(r"^\s*([a-z0-9]+):(.+)$")
+    devre = re.compile(r"^\s*(\S+):(.+)$")
 
     def __init__(self, device):
         self.device = device
+        self._reset_stats(None)
+        self.update()
+
+    def _reset_stats(self, device):
+        self._active_device = device
         self.prev_time = None
         self.prev_stats = None
         self.bandwidth = None
@@ -111,8 +116,6 @@ class BandwidthMonitor(object):
         self._prev_sent = 0
         self._overflow_received = 0
         self._overflow_sent = 0
-
-        self.update()
 
     def current_stats(self):
         if self.prev_stats and self.bandwidth:
@@ -139,23 +142,33 @@ class BandwidthMonitor(object):
         return self.bandwidth
 
     def _get_stats(self):
+        interfaces = {}
         with open("/proc/net/dev") as f:
-            lines = f.readlines()
-        for line in lines:
-            m = self.devre.match(line)
-            if m and m.group(1) == self.device:
-                fields = m.group(2).split()
-                received = bigint(fields[0])
-                sent = bigint(fields[8])
-                if self._prev_received > received:
-                    self._overflow_received += 2 ** 32
-                self._prev_received = received
-                if self._prev_sent > sent:
-                    self._overflow_sent += 2 ** 32
-                self._prev_sent = sent
-                return [received + self._overflow_received,
-                        sent + self._overflow_sent ]
-        return None
+            for line in f:
+                match = self.devre.match(line)
+                if match:
+                    interfaces[match.group(1)] = match.group(2)
+
+        device = self.device
+        if device not in interfaces:
+            interfaces.pop("lo", None)
+            if len(interfaces) != 1:
+                return None
+            device = next(iter(interfaces))
+
+        if device != self._active_device:
+            self._reset_stats(device)
+        fields = interfaces[device].split()
+        received = bigint(fields[0])
+        sent = bigint(fields[8])
+        if self._prev_received > received:
+            self._overflow_received += 2 ** 32
+        self._prev_received = received
+        if self._prev_sent > sent:
+            self._overflow_sent += 2 ** 32
+        self._prev_sent = sent
+        return [received + self._overflow_received,
+                sent + self._overflow_sent]
 
 
 class Warrior(object):
